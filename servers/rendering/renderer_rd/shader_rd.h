@@ -89,6 +89,7 @@ private:
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
 		Vector<bool> variant_compiled;
+		Vector<bool> variant_failed;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -225,7 +226,7 @@ public:
 			if (!version->variant_compiled[p_variant]) {
 				_compile_single_variant(version, p_variant);
 			}
-			return version->valid ? version->variants[p_variant] : RID();
+			return (version->valid && !version->variant_failed[p_variant]) ? version->variants[p_variant] : RID();
 		}
 
 		if (version->dirty) {
