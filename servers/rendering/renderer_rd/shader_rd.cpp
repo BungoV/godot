@@ -629,9 +629,6 @@ String ShaderRD::_version_get_sha1(Version *p_version) const {
 	return hash_build.as_string().sha1_text();
 }
 
-static const char *shader_file_header = "GDSC";
-static const uint32_t cache_file_version = 4;
-
 String ShaderRD::_get_cache_file_relative_path(Version *p_version, int p_group, const String &p_api_name) {
 	String sha1 = _version_get_sha1(p_version);
 	return name.path_join(group_sha256[p_group]).path_join(sha1) + "." + p_api_name + ".cache";
@@ -744,122 +741,6 @@ void ShaderRD::_allocate_placeholders(Version *p_version, int p_group) {
 	p_version->group_lazy.write[p_group] = true;
 }
 
-void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
-	p_version->variant_compiled.write[p_variant] = true;
-	if (!variants_enabled[p_variant]) {
-		p_version->variant_failed.write[p_variant] = true;
-		return;
-	}
-
-	int group = variant_to_group[p_variant];
-
-#if ENABLE_SHADER_CACHE
-	String rel_path;
-	bool cache_available = (shader_cache_user_dir_valid || shader_cache_res_dir_valid) && group >= 0 && (uint32_t)group < group_sha256.size() && !group_sha256[group].is_empty();
-	if (cache_available) {
-		String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
-		String sha1 = _version_get_sha1(p_version);
-		rel_path = name.path_join(group_sha256[group]).path_join(sha1) + "_v" + itos(p_variant) + "." + api_safe_name + ".cache";
-
-		Ref<FileAccess> f;
-		if (shader_cache_user_dir_valid) {
-			f = FileAccess::open(shader_cache_user_dir.path_join(rel_path), FileAccess::READ);
-		}
-		if (f.is_null() && shader_cache_res_dir_valid) {
-			f = FileAccess::open(shader_cache_res_dir.path_join(rel_path), FileAccess::READ);
-		}
-		if (f.is_valid()) {
-			uint64_t len = f->get_length();
-			if (len > 0) {
-				Vector<uint8_t> cached_bytes;
-				cached_bytes.resize(len);
-				if (f->get_buffer(cached_bytes.ptrw(), len) == len) {
-					RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(cached_bytes, p_version->variants[p_variant], immutable_samplers);
-					if (shader.is_valid()) {
-						p_version->variants.write[p_variant] = shader;
-						return;
-					}
-				}
-			}
-		}
-
-		// Fall back to a baked group-cache file (e.g. from Shader Baker export), reading only this variant.
-		Ref<FileAccess> gf;
-		if (shader_cache_user_dir_valid) {
-			gf = FileAccess::open(_get_cache_file_path(p_version, group, api_safe_name, true), FileAccess::READ);
-		}
-		if (gf.is_null() && shader_cache_res_dir_valid) {
-			gf = FileAccess::open(_get_cache_file_path(p_version, group, api_safe_name, false), FileAccess::READ);
-		}
-		if (gf.is_valid()) {
-			char header[5] = { 0, 0, 0, 0, 0 };
-			if (gf->get_buffer((uint8_t *)header, 4) == 4 && header == String(shader_file_header)) {
-				uint32_t file_version = gf->get_32();
-				uint32_t variant_count = gf->get_32();
-				if (file_version == cache_file_version && variant_count == (uint32_t)group_to_variant_map[group].size()) {
-					for (uint32_t i = 0; i < variant_count; i++) {
-						int variant_id = group_to_variant_map[group][i];
-						uint32_t variant_size = gf->get_32();
-						if (variant_id != p_variant) {
-							gf->seek(gf->get_position() + variant_size);
-							continue;
-						}
-						if (variant_size > 0) {
-							Vector<uint8_t> cached_bytes;
-							cached_bytes.resize(variant_size);
-							if (gf->get_buffer(cached_bytes.ptrw(), variant_size) == variant_size) {
-								RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(cached_bytes, p_version->variants[p_variant], immutable_samplers);
-								if (shader.is_valid()) {
-									p_version->variants.write[p_variant] = shader;
-									return;
-								}
-							}
-						}
-						break;
-					}
-				}
-			}
-		}
-	}
-#endif
-
-	CompileData compile_data;
-	compile_data.version = p_version;
-	compile_data.group = group;
-
-	Vector<String> variant_stage_sources = _build_variant_stage_sources(p_variant, compile_data);
-	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers);
-	if (unlikely(variant_stages.is_empty())) {
-		p_version->variant_failed.write[p_variant] = true;
-		p_version->valid = false;
-		return;
-	}
-
-	Vector<uint8_t> shader_data = RD::get_singleton()->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(p_variant));
-	if (unlikely(shader_data.is_empty())) {
-		p_version->variant_failed.write[p_variant] = true;
-		p_version->valid = false;
-		return;
-	}
-
-	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(shader_data, p_version->variants[p_variant], immutable_samplers);
-	if (unlikely(shader.is_null())) {
-		p_version->variant_failed.write[p_variant] = true;
-		p_version->valid = false;
-		return;
-	}
-	p_version->variants.write[p_variant] = shader;
-
-#if ENABLE_SHADER_CACHE
-	if (shader_cache_user_dir_valid && !rel_path.is_empty()) {
-		Ref<FileAccess> f = FileAccess::open(shader_cache_user_dir.path_join(rel_path), FileAccess::WRITE);
-		if (f.is_valid()) {
-			f->store_buffer(shader_data.ptr(), shader_data.size());
-		}
-	}
-#endif
-}
-
 // Try to compile all variants for a given group.
 // Will skip variants that are disabled.
 void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
@@ -960,20 +841,18 @@ void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p
 
 	p_version->dirty = true;
 	if (p_version->initialize_needed) {
-		_initialize_version(p_version);
 		if (per_variant_lazy) {
-			for (int i = 0; i < group_enabled.size(); i++) {
+			_initialize_lazy_version(p_version);
+			p_version->initialize_needed = false;
+			return;
+		}
+		_initialize_version(p_version);
+		for (int i = 0; i < group_enabled.size(); i++) {
+			if (!group_enabled[i]) {
 				_allocate_placeholders(p_version, i);
+				continue;
 			}
-			p_version->valid = true;
-		} else {
-			for (int i = 0; i < group_enabled.size(); i++) {
-				if (!group_enabled[i]) {
-					_allocate_placeholders(p_version, i);
-					continue;
-				}
-				_compile_version_start(p_version, i);
-			}
+			_compile_version_start(p_version, i);
 		}
 		p_version->initialize_needed = false;
 	}
@@ -1035,14 +914,11 @@ bool ShaderRD::version_is_valid(RID p_version) {
 	MutexLock lock(*version->mutex);
 
 	if (version->dirty) {
-		_initialize_version(version);
 		if (per_variant_lazy) {
-			for (int i = 0; i < group_enabled.size(); i++) {
-				_allocate_placeholders(version, i);
-			}
-			version->valid = true;
+			_initialize_lazy_version(version);
 			return true;
 		}
+		_initialize_version(version);
 		for (int i = 0; i < group_enabled.size(); i++) {
 			if (!group_enabled[i]) {
 				_allocate_placeholders(version, i);

@@ -112,6 +112,13 @@ private:
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_ensure_finished(Version *p_version);
 	void _allocate_placeholders(Version *p_version, int p_group);
+	void _initialize_lazy_version(Version *p_version);
+	String _get_single_variant_cache_relative_path(Version *p_version, int p_group, int p_variant, const String &p_api_name) const;
+	bool _try_load_single_variant_cache_file(Version *p_version, int p_variant, const String &p_path);
+	bool _try_load_single_variant_cache(Version *p_version, int p_variant, const String &p_rel_path);
+	bool _try_load_variant_from_group_cache_file(Version *p_version, int p_group, int p_variant, const String &p_path);
+	bool _try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, const String &p_api_name);
+	void _save_single_variant_cache(const String &p_rel_path, const Vector<uint8_t> &p_shader_data) const;
 	void _compile_single_variant(Version *p_version, int p_variant);
 	bool per_variant_lazy = false;
 
@@ -154,6 +161,9 @@ private:
 
 	static inline ShaderVersionPairSet shader_versions_embedded_set;
 	static inline Mutex shader_versions_embedded_set_mutex;
+
+	static constexpr const char *shader_file_header = "GDSC";
+	static constexpr uint32_t cache_file_version = 4;
 
 	static String shader_cache_user_dir;
 	static String shader_cache_res_dir;
@@ -217,11 +227,7 @@ public:
 
 		if (per_variant_lazy) {
 			if (version->dirty) {
-				_initialize_version(version);
-				for (int i = 0; i < group_enabled.size(); i++) {
-					_allocate_placeholders(version, i);
-				}
-				version->valid = true;
+				_initialize_lazy_version(version);
 			}
 			if (!version->variant_compiled[p_variant]) {
 				_compile_single_variant(version, p_variant);
