@@ -35,10 +35,39 @@
 
 void ShaderRD::_initialize_lazy_version(Version *p_version) {
 	_initialize_version(p_version);
+	p_version->variant_compiled.resize_initialized(variant_defines.size());
+	p_version->variant_compiled.fill(false);
+	p_version->variant_failed.resize_initialized(variant_defines.size());
+	p_version->variant_failed.fill(false);
 	for (int i = 0; i < group_enabled.size(); i++) {
 		_allocate_placeholders(p_version, i);
 	}
 	p_version->valid = true;
+}
+
+void ShaderRD::_prepare_version(Version *p_version) {
+	if (per_variant_lazy) {
+		_initialize_lazy_version(p_version);
+		return;
+	}
+	_initialize_version(p_version);
+	for (int i = 0; i < group_enabled.size(); i++) {
+		if (!group_enabled[i]) {
+			_allocate_placeholders(p_version, i);
+			continue;
+		}
+		_compile_version_start(p_version, i);
+	}
+}
+
+RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
+	if (p_version->dirty || !p_version->valid || p_version->variant_compiled.size() <= p_variant) {
+		_initialize_lazy_version(p_version);
+	}
+	if (!p_version->variant_compiled[p_variant]) {
+		_compile_single_variant(p_version, p_variant);
+	}
+	return (p_version->valid && !p_version->variant_failed[p_variant]) ? p_version->variants[p_variant] : RID();
 }
 
 String ShaderRD::_get_single_variant_cache_relative_path(Version *p_version, int p_group, int p_variant, const String &p_api_name) const {

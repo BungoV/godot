@@ -267,10 +267,6 @@ void ShaderRD::_initialize_version(Version *p_version) {
 
 	p_version->variants.resize_initialized(variant_defines.size());
 	p_version->variant_data.resize(variant_defines.size());
-	p_version->variant_compiled.resize_initialized(variant_defines.size());
-	p_version->variant_compiled.fill(false);
-	p_version->variant_failed.resize_initialized(variant_defines.size());
-	p_version->variant_failed.fill(false);
 	p_version->group_compilation_tasks.resize_initialized(group_enabled.size());
 	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
 	p_version->group_started.resize_initialized(group_enabled.size());
@@ -841,19 +837,7 @@ void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p
 
 	p_version->dirty = true;
 	if (p_version->initialize_needed) {
-		if (per_variant_lazy) {
-			_initialize_lazy_version(p_version);
-			p_version->initialize_needed = false;
-			return;
-		}
-		_initialize_version(p_version);
-		for (int i = 0; i < group_enabled.size(); i++) {
-			if (!group_enabled[i]) {
-				_allocate_placeholders(p_version, i);
-				continue;
-			}
-			_compile_version_start(p_version, i);
-		}
+		_prepare_version(p_version);
 		p_version->initialize_needed = false;
 	}
 }
@@ -914,18 +898,7 @@ bool ShaderRD::version_is_valid(RID p_version) {
 	MutexLock lock(*version->mutex);
 
 	if (version->dirty) {
-		if (per_variant_lazy) {
-			_initialize_lazy_version(version);
-			return true;
-		}
-		_initialize_version(version);
-		for (int i = 0; i < group_enabled.size(); i++) {
-			if (!group_enabled[i]) {
-				_allocate_placeholders(version, i);
-				continue;
-			}
-			_compile_version_start(version, i);
-		}
+		_prepare_version(version);
 	}
 
 	_compile_ensure_finished(version);

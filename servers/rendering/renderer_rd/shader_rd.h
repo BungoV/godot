@@ -113,6 +113,8 @@ private:
 	void _compile_ensure_finished(Version *p_version);
 	void _allocate_placeholders(Version *p_version, int p_group);
 	void _initialize_lazy_version(Version *p_version);
+	void _prepare_version(Version *p_version);
+	RID _version_get_lazy_shader(Version *p_version, int p_variant);
 	String _get_single_variant_cache_relative_path(Version *p_version, int p_group, int p_variant, const String &p_api_name) const;
 	bool _try_load_single_variant_cache_file(Version *p_version, int p_variant, const String &p_path);
 	bool _try_load_single_variant_cache(Version *p_version, int p_variant, const String &p_rel_path);
@@ -226,24 +228,14 @@ public:
 		MutexLock lock(*version->mutex);
 
 		if (per_variant_lazy) {
-			if (version->dirty) {
-				_initialize_lazy_version(version);
+			if (likely(!version->dirty && version->valid && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
+				return !version->variant_failed[p_variant] ? version->variants[p_variant] : RID();
 			}
-			if (!version->variant_compiled[p_variant]) {
-				_compile_single_variant(version, p_variant);
-			}
-			return (version->valid && !version->variant_failed[p_variant]) ? version->variants[p_variant] : RID();
+			return _version_get_lazy_shader(version, p_variant);
 		}
 
 		if (version->dirty) {
-			_initialize_version(version);
-			for (int i = 0; i < group_enabled.size(); i++) {
-				if (!group_enabled[i]) {
-					_allocate_placeholders(version, i);
-					continue;
-				}
-				_compile_version_start(version, i);
-			}
+			_prepare_version(version);
 		}
 
 		uint32_t group = variant_to_group[p_variant];
