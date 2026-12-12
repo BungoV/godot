@@ -745,6 +745,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		Vector<uint64_t> dynamic_buffers;
 		dynamic_buffers.push_back(ShaderRD::DynamicBuffer::encode(RenderForwardClustered::RENDER_PASS_UNIFORM_SET, 2));
 		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+		shader.set_per_variant_lazy(true);
 		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
 			if ((i & SHADER_COLOR_PASS_FLAG_SSS_RADIUS) && !(i & SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR)) {
 				shader.set_variant_enabled(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + i, false);

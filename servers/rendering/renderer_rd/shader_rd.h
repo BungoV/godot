@@ -88,6 +88,7 @@ private:
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
+		Vector<bool> variant_compiled;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -110,6 +111,8 @@ private:
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_ensure_finished(Version *p_version);
 	void _allocate_placeholders(Version *p_version, int p_group);
+	void _compile_single_variant(Version *p_version, int p_variant);
+	bool per_variant_lazy = false;
 
 	RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
@@ -211,6 +214,20 @@ public:
 
 		MutexLock lock(*version->mutex);
 
+		if (per_variant_lazy) {
+			if (version->dirty) {
+				_initialize_version(version);
+				for (int i = 0; i < group_enabled.size(); i++) {
+					_allocate_placeholders(version, i);
+				}
+				version->valid = true;
+			}
+			if (!version->variant_compiled[p_variant]) {
+				_compile_single_variant(version, p_variant);
+			}
+			return version->valid ? version->variants[p_variant] : RID();
+		}
+
 		if (version->dirty) {
 			_initialize_version(version);
 			for (int i = 0; i < group_enabled.size(); i++) {
@@ -237,6 +254,8 @@ public:
 	bool version_is_valid(RID p_version);
 
 	bool version_free(RID p_version);
+
+	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);
